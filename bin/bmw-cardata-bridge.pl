@@ -26,6 +26,7 @@ use constant {
     RECONNECT_DELAY_MAX => 86400,         # Maximum reconnect delay: 24 hours
     TOKEN_CHECK_INTERVAL => 150,          # Check token expiry every 2,5 minutes
     TOKEN_REFRESH_MARGIN => 90,           # Refresh when < 90 s left
+    TOKEN_WAIT_INTERVAL => 10,            # Look for new tokens every 10 seconds while the token is expired
 };
 
 # Command line options
@@ -116,17 +117,21 @@ while ($running) {
     LOGINF("=== Starting connection cycle ===");
 
     # Check if tokens need refresh
+    my $tokens_mtime = tokens_mtime();
     check_and_refresh_tokens();
 
     # Check if tokens are still valid
     if (token_expired()) {
-        LOGERR("Token expired and refresh failed.");
+        LOGERR("Token expired and refresh failed. Waiting for new tokens...");
+        wait_for_new_tokens($tokens_mtime);
         next;
     }
 
     # Connect to BMW CarData MQTT
     unless (connect_to_bmw_mqtt()) {
-        LOGERR("Failed to connect to BMW MQTT.");
+        LOGERR("Failed to connect to BMW MQTT. Waiting $reconnect_delay seconds before retrying...");
+        sleep($reconnect_delay);
+        increase_reconnect_delay();
         next;
     }
 
@@ -387,6 +392,20 @@ sub token_expired {
     my $now = time();
     my $expires_at = $current_tokens->{expires_at} || 0;
     return $expires_at < $now;
+}
+
+sub tokens_mtime {
+    return (stat($tokens_file))[9] || 0;
+}
+
+# Wait until the tokens file has changed (cron job or new login). Do not use the
+# reconnect delay here: it grows up to 24 hours.
+sub wait_for_new_tokens {
+    my ($old_mtime) = @_;
+
+    while ($running && token_expired() && tokens_mtime() == $old_mtime) {
+        sleep(TOKEN_WAIT_INTERVAL);
+    }
 }
 
 #
