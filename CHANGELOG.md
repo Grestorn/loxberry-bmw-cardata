@@ -1,6 +1,36 @@
+#### Unreleased
+
+##### New Features
+
+* **Bridge:**  Bundled BMW messages with several descriptors are forwarded as one message per descriptor, so the MQTT Gateway creates the same subtopics as for unbundled messages (4ff76054)
+
+##### Bug Fixes
+
+* **Bridge:**
+  *  No more busy loop after an error: with an expired token the bridge waits for new tokens instead of reconnecting nonstop (which used a whole CPU core and filled the disk with log messages), and a failed connection setup uses the reconnect delay ([#3](https://github.com/Grestorn/loxberry-bmw-cardata/pull/3), contributed by stefan01220) (4ab1cf92)
+  *  Log handling: log lines are written immediately, a new log session is started when LoxBerry's log maintenance removed the file, daemon errors go to a per-account file, and `bridge-control.sh logs`/`status` show the current bridge log (1d6e0378)
+* **Security:**  Prevent command injection and path traversal via the account parameter of the web interface (2a27efc1)
+* **Plugin ZIP:**  Local `log` and `data` folders are no longer packaged; a packaged `data/config.json` would have triggered the v1 to v2 migration (4583c0ff)
+
+##### Other Changes (improve)
+
+* **Bridge:**  Each connection logs how long it lasted and how many messages it delivered, a warning names the likely causes when BMW drops a connection without data, and the reconnect delay is only reset after a connection stayed up for 60 seconds (28e0acae)
+
+##### Documentation
+
+*  Updated bin and cron READMEs for the multi-account layout (98c32001)
+
 #### 1.2.0 (2026-03-14)
 
+##### New Features
+
+*  Multi-account support: several BMW accounts, each with its own configuration, tokens and bridge process. Installations of 1.x are migrated to an account named `default` on upgrade (d1dec1ec)
+
 #### 1.1.0 (2025-12-07)
+
+##### New Features
+
+* **UI:**  Show the device code, for cases where the BMW login asks for it even though it is part of the URL (3fc82209, f31ad4d6)
 
 #### 1.0.0 (2025-11-06)
 
@@ -58,10 +88,41 @@
 ##### Bug Fixes
 
 * Bugfix in Message-Loop: Messages stopped transmitting after the first reconnect (78b0214)
+* Lower log level in the token manager while the API is not yet registered (c3d03243)
 
 ##### Other Changes
 
 * UI Improvements: Step indicators, active tab marking (78b0214)
+* Local development environment (9fd41ab6)
+* Updated README (c3d03243)
 
-### 0.4.0 (2025-10-08)
+#### 0.4.3 (2025-10-08)
+
+##### Other Changes
+
+* Faster reconnect when the token was updated (88eaa43a)
+
+#### 0.4.2 (2025-10-08)
+
+##### Other Changes
+
+* Faster reconnect when the token was updated (6a7f8182)
+* Fixed documentation (5e9f7f40)
+
+#### 0.4.1 (2025-10-08)
+
+##### Bug Fixes
+
+* Fixed authentication reset (24bcb0bc)
+
+#### 0.4.0 (2025-10-08)
+
 Initial Release
+
+##### Bug Fixes
+
+* Fixed authentication reset (e71f6e00)
+
+##### Documentation
+
+* Added documentation (1463e985)
