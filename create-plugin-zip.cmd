@@ -39,7 +39,9 @@ REM Copy all files except excluded directories using robocopy
 REM /E = copy subdirectories including empty ones
 REM /XD = exclude directories
 REM /XF = exclude files
-robocopy . "%TEMP_DIR%\%PLUGIN_NAME%" /E /XD .git .github .idea .claude node_modules dev /XF *.zip *.tar.gz package.json package-lock.json create-plugin-zip.cmd create-plugin-zip.sh create-plugin-zip.ps1 create-plugin-zip.exclude CLAUDE.md .gitignore > nul
+REM log, data and data_backup are given as full paths so only the top-level
+REM folders are excluded (plain names would match at any depth)
+robocopy . "%TEMP_DIR%\%PLUGIN_NAME%" /E /XD .git .github .idea .claude node_modules dev "%CD%\log" "%CD%\data" "%CD%\data_backup" /XF *.zip *.tar.gz package.json package-lock.json create-plugin-zip.cmd create-plugin-zip.sh create-plugin-zip.ps1 create-plugin-zip.exclude CLAUDE.md .gitignore > nul
 
 REM robocopy returns 0-7 for success, >7 for errors
 if %ERRORLEVEL% GEQ 8 (

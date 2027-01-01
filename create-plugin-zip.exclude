@@ -23,6 +23,15 @@ node_modules\*
 dev
 dev\*
 
+# Local runtime data and logs (plugin interface 2.0 must not ship a log
+# folder; a root-level data/config.json would trigger the v1 -> v2 migration)
+log
+log\*
+data
+data\*
+data_backup
+data_backup\*
+
 # Build artifacts
 *.zip
 *.tar.gz

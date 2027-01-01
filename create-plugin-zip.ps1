@@ -42,7 +42,7 @@ $pluginDir = Join-Path $tempDir $pluginName
 New-Item -ItemType Directory -Path $pluginDir -Force | Out-Null
 
 # Define exclusion patterns
-$excludeDirs = @('.git', '.github', '.idea', '.claude', 'node_modules', 'dev')
+$excludeDirs = @('.git', '.github', '.idea', '.claude', 'node_modules', 'dev', 'log', 'data', 'data_backup')
 $excludeFiles = @('*.zip', '*.tar.gz', 'package.json', 'package-lock.json',
                   'create-plugin-zip.cmd', 'create-plugin-zip.sh', 'create-plugin-zip.ps1',
                   'create-plugin-zip.exclude', 'CLAUDE.md', '.gitignore')
@@ -54,7 +54,7 @@ Get-ChildItem -Path . -Recurse | ForEach-Object {
 
     # Check if in excluded directory
     foreach ($excludeDir in $excludeDirs) {
-        if ($relativePath -like "$excludeDir*") {
+        if ($relativePath -eq $excludeDir -or $relativePath -like "$excludeDir\*") {
             $shouldExclude = $true
             break
         }

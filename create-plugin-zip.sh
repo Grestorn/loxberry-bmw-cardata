@@ -56,6 +56,9 @@ find . -type f \
     ! -path "./.claude/*" \
     ! -path "./node_modules/*" \
     ! -path "./dev/*" \
+    ! -path "./log/*" \
+    ! -path "./data/*" \
+    ! -path "./data_backup/*" \
     ! -name "*.zip" \
     ! -name "*.tar.gz" \
     ! -name "package.json" \
