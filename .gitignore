@@ -33,3 +33,4 @@ Thumbs.db
 /bmw-cardata*.zip
 /data_backup/
 /log/
+/.playwright-mcp/
