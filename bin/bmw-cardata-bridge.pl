@@ -28,6 +28,7 @@ use constant {
     TOKEN_CHECK_INTERVAL => 150,          # Check token expiry every 2,5 minutes
     TOKEN_REFRESH_MARGIN => 90,           # Refresh when < 90 s left
     TOKEN_WAIT_INTERVAL => 10,            # Look for new tokens every 10 seconds while the token is expired
+    STABLE_CONNECTION_TIME => 60,         # Connection up this long resets the reconnect backoff
 };
 
 # Command line options
@@ -65,6 +66,10 @@ my $token_update_triggered = 0;  # Flag: reconnect triggered by token update
 # Message counters
 my $messages_total = 0;           # Total messages since bridge started
 my $messages_since_last_report = 0;  # Messages since last report
+
+# Per connection cycle diagnostics
+my $cycle_started_at = 0;         # When the event loop of the current cycle started
+my $cycle_messages_received = 0;  # Messages received from BMW in the current cycle
 
 # Initialize logging
 my $log = create_log();
@@ -128,14 +133,14 @@ while ($running) {
 
     # Connect to BMW CarData MQTT
     unless (connect_to_bmw_mqtt()) {
-        LOGERR("Failed to connect to BMW MQTT. Waiting $reconnect_delay seconds before retrying...");
-        sleep($reconnect_delay);
-        increase_reconnect_delay();
+        LOGERR("Failed to connect to BMW MQTT.");
+        wait_before_retry("Connection setup failed.");
         next;
     }
 
-    # Connection successful - reset reconnect delay and flags
-    $reconnect_delay = RECONNECT_DELAY_INITIAL;
+    # Connection set up. AnyEvent::MQTT connects and subscribes lazily once the
+    # event loop runs, so the reconnect delay is only reset after the connection
+    # has proven stable (see evaluate_connection_cycle).
     $token_update_triggered = 0;  # Clear flag after successful connection
     $connection_active = 1;
     LOGOK("Bridge is active and forwarding messages");
@@ -178,6 +183,8 @@ while ($running) {
 
     # Run the event loop (this blocks until $mqtt_cv->send is called or error occurs)
     LOGDEB("Starting AnyEvent event loop...");
+    $cycle_started_at = time;
+    $cycle_messages_received = 0;
 
     # Wrap event loop in eval to catch all errors
     my $loop_error;
@@ -194,6 +201,8 @@ while ($running) {
         LOGERR("Event loop error: $loop_error");
     }
 
+    evaluate_connection_cycle();
+
     # Check if we should continue running
     unless ($running) {
         LOGINF("Shutdown requested, exiting...");
@@ -206,9 +215,7 @@ while ($running) {
         LOGINF("Connection lost after token update. Retrying immediately...");
         $token_update_triggered = 0;  # Clear flag - next attempts will use normal delays
     } else {
-        LOGINF("Connection lost. Waiting $reconnect_delay seconds before reconnecting...");
-        sleep($reconnect_delay);
-        increase_reconnect_delay();
+        wait_before_retry("Connection lost.");
     }
 }
 
@@ -233,6 +240,43 @@ exit 0;
 #
 # Reconnection Backoff
 #
+
+# Logs how long the connection cycle that just ended lasted and how many
+# messages it delivered, and resets the backoff only for a stable connection.
+# A connection that drops quickly is retried with a growing delay, and if it
+# delivered nothing, a hint about the usual causes is logged.
+sub evaluate_connection_cycle {
+    return unless $cycle_started_at;
+
+    my $duration = int(time - $cycle_started_at);
+    my $readable = format_duration($duration);
+    $cycle_started_at = 0;
+
+    LOGINF("Connection was up for $readable, received $cycle_messages_received messages from BMW");
+
+    if ($duration >= STABLE_CONNECTION_TIME) {
+        $reconnect_delay = RECONNECT_DELAY_INITIAL;
+        return;
+    }
+
+    if ($cycle_messages_received == 0 && $running && !$token_update_triggered) {
+        LOGWARN("BMW closed the connection after $readable without delivering any message. "
+              . "Possible causes: a subscribed VIN is not enabled for streaming for this client, "
+              . "or another client is connected with the same credentials.");
+    }
+}
+
+# Sleeps for the current reconnect delay, then doubles it. A TERM/INT signal
+# interrupts the sleep, and the main loop then sees $running = 0.
+sub wait_before_retry {
+    my ($reason) = @_;
+
+    return unless $running;
+
+    LOGINF("$reason Waiting " . format_duration($reconnect_delay) . " before reconnecting...");
+    sleep($reconnect_delay);
+    increase_reconnect_delay();
+}
 
 sub increase_reconnect_delay {
     my $old_delay = $reconnect_delay;
@@ -618,6 +662,12 @@ sub handle_bmw_message {
     my ($topic, $message) = @_;
 
     LOGDEB("Received from BMW: $topic => $message");
+
+    $cycle_messages_received++;
+    if ($cycle_messages_received == 1) {
+        my $elapsed = sprintf('%.1f', time - $cycle_started_at);
+        LOGINF("First message from BMW in this connection received after ${elapsed}s");
+    }
 
     # BMW may bundle several descriptors into one message. Split them into
     # single-descriptor messages so the MQTT Gateway creates the same
