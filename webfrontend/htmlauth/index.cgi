@@ -14,6 +14,7 @@ use LoxBerry::Log;
 use JSON;
 use File::Basename;
 use File::Path qw(make_path rmtree);
+use POSIX ();
 
 # CGI and Template
 my $cgi = CGI->new;
@@ -51,7 +52,11 @@ unless (-d $accounts_base) {
 my $account_id = $cgi->param('account') || '';
 my @accounts = list_accounts();
 
-# Handle account creation first (before account_id validation)
+# Only accept ids of existing account directories: the id is used in paths
+# (rmtree on delete) and passed to the bin scripts
+$account_id = '' unless grep { $_->{id} eq $account_id } @accounts;
+
+# Handle account creation (creates and selects a new account id)
 if ($action eq 'create_account') {
     handle_create_account();
     # Reload account list after creation
@@ -230,7 +235,7 @@ sub handle_delete_account {
     return unless $account_id && -d "$accounts_base/$account_id";
 
     # Stop the bridge if running
-    system("$bin_dir/bridge-control.sh --account $account_id stop >/dev/null 2>&1");
+    run_quietly("$bin_dir/bridge-control.sh", '--account', $account_id, 'stop');
 
     # Remove account directory
     rmtree("$accounts_base/$account_id");
@@ -312,7 +317,7 @@ sub handle_save_config {
 
 sub handle_request_device_code {
     # Run oauth-init.pl with account parameter
-    system("$bin_dir/oauth-init.pl --account $account_id >/dev/null 2>&1");
+    run_quietly("$bin_dir/oauth-init.pl", '--account', $account_id);
     my $exit_code = $? >> 8;
 
     if ($exit_code == 0) {
@@ -339,7 +344,7 @@ sub handle_request_device_code {
 
 sub handle_check_oauth {
     # Run oauth-poll.pl with account parameter
-    system("$bin_dir/oauth-poll.pl --account $account_id >/dev/null 2>&1");
+    run_quietly("$bin_dir/oauth-poll.pl", '--account', $account_id);
     my $exit_code = $? >> 8;
 
     # Generate log button to view results
@@ -355,7 +360,7 @@ sub handle_check_oauth {
         # Auto-start bridge after successful registration
         my $bridge_status = get_bridge_status();
         unless ($bridge_status->{running}) {
-            system("$bin_dir/bridge-control.sh --account $account_id start >/dev/null 2>&1");
+            run_quietly("$bin_dir/bridge-control.sh", '--account', $account_id, 'start');
         }
     } else {
         $template->param('OAUTH_POLL_ERROR' => 1);
@@ -364,7 +369,7 @@ sub handle_check_oauth {
 }
 
 sub handle_start_bridge {
-    system("$bin_dir/bridge-control.sh --account $account_id start >/dev/null 2>&1");
+    run_quietly("$bin_dir/bridge-control.sh", '--account', $account_id, 'start');
     my $exit_code = $? >> 8;
 
     if ($exit_code != 0) {
@@ -373,7 +378,7 @@ sub handle_start_bridge {
 }
 
 sub handle_stop_bridge {
-    system("$bin_dir/bridge-control.sh --account $account_id stop >/dev/null 2>&1");
+    run_quietly("$bin_dir/bridge-control.sh", '--account', $account_id, 'stop');
     my $exit_code = $? >> 8;
 
     if ($exit_code != 0) {
@@ -382,7 +387,7 @@ sub handle_stop_bridge {
 }
 
 sub handle_restart_bridge {
-    system("$bin_dir/bridge-control.sh --account $account_id restart >/dev/null 2>&1");
+    run_quietly("$bin_dir/bridge-control.sh", '--account', $account_id, 'restart');
     my $exit_code = $? >> 8;
 
     if ($exit_code != 0) {
@@ -392,7 +397,7 @@ sub handle_restart_bridge {
 
 sub handle_refresh_token {
     # Run token-manager.pl refresh --force with account parameter
-    system("$bin_dir/token-manager.pl --account $account_id refresh --force >/dev/null 2>&1");
+    run_quietly("$bin_dir/token-manager.pl", '--account', $account_id, 'refresh', '--force');
     my $exit_code = $? >> 8;
 
     # Generate log button to view results
@@ -423,7 +428,7 @@ sub handle_reset_auth {
 
 sub reset_authentication_files {
     # Stop the bridge if running
-    system("$bin_dir/bridge-control.sh --account $account_id stop >/dev/null 2>&1");
+    run_quietly("$bin_dir/bridge-control.sh", '--account', $account_id, 'stop');
 
     # Remove authentication files
     unlink($tokens_file) if -f $tokens_file;
@@ -578,6 +583,31 @@ sub prepare_template_vars {
 #
 # Helper Functions
 #
+
+# Runs a bin script without a shell and discards its output; $? is set like
+# system() does. The CGI environment is not passed on: LoxBerry::System
+# detects the plugin from SCRIPT_FILENAME before the script's own path, and a
+# bridge daemon started here should run like one started by cron.
+sub run_quietly {
+    my @cmd = @_;
+
+    my $pid = fork();
+    unless (defined $pid) {
+        $? = -1;
+        return $?;
+    }
+
+    if ($pid == 0) {
+        delete @ENV{ grep { /^(?:HTTP_|REQUEST_|SCRIPT_|SERVER_|REMOTE_|CONTENT_|CONTEXT_|DOCUMENT_|QUERY_STRING$|GATEWAY_INTERFACE$|PATH_INFO$|PATH_TRANSLATED$|HTTPS$)/ } keys %ENV };
+        open(STDIN, '<', '/dev/null');
+        open(STDOUT, '>', '/dev/null');
+        open(STDERR, '>', '/dev/null');
+        exec { $cmd[0] } @cmd or POSIX::_exit(127);
+    }
+
+    waitpid($pid, 0);
+    return $?;
+}
 
 sub load_tokens {
     return undef unless -f $tokens_file;

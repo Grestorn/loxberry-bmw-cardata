@@ -73,7 +73,11 @@ unless (-d $accounts_base) {
 my $account_id = $cgi->param('account') || '';
 my @accounts = list_accounts();
 
-# Handle account creation first (before account_id validation)
+# Only accept ids of existing account directories: the id is used in paths
+# (rmtree on delete)
+$account_id = '' unless grep { $_->{id} eq $account_id } @accounts;
+
+# Handle account creation (creates and selects a new account id)
 if ($action eq 'create_account') {
     handle_create_account();
     @accounts = list_accounts();
