@@ -1,8 +1,14 @@
-# BMW CarData OAuth Scripts
+# BMW CarData Scripts
 
-## Initial Setup
+All scripts work per account. Each BMW account has its own directory
+`/opt/loxberry/data/plugins/bmw-cardata/accounts/<account-id>/`, and every
+script needs `--account <account-id>`. The account id is the folder name
+created by the web interface (a slug of the account name).
 
-### Prerequisites
+Normally the web interface runs these scripts for you. The commands below are
+for testing and troubleshooting on the LoxBerry, run as the `loxberry` user.
+
+## Prerequisites
 
 1. Create a Client ID in the BMW CarData Customer Portal:
    - Visit https://bmw-cardata.bmwgroup.com/customer
@@ -13,255 +19,170 @@
    - Subscribe to "CarData API"
    - Subscribe to "CarData Streaming"
 
-### Installation
+3. Create an account in the plugin's web interface and enter the Client ID,
+   the stream settings (host, port, username) and your VINs. They are saved to
+   `accounts/<account-id>/config.json`.
 
-1. Edit `oauth-init.pl`, `oauth-poll.pl`, and `token-manager.pl`:
-   ```perl
-   use constant {
-       CLIENT_ID => 'YOUR_CLIENT_ID_HERE',  # Replace with your actual Client ID
-       ...
-   };
-   ```
+## OAuth Flow
 
-2. Make scripts executable:
-   ```bash
-   chmod +x oauth-init.pl oauth-poll.pl token-manager.pl
-   ```
+### Step 1: Request a device code
 
-## Usage
-
-### Step 1: Initialize OAuth Flow
-
-Run the initialization script:
 ```bash
-./oauth-init.pl
+./oauth-init.pl --account <account-id>
 ```
 
 This will:
 - Generate PKCE code_verifier and code_challenge (RFC 7636)
-- Request a device code from BMW CarData API
-- Open your browser to the verification URL
-- Save temporary data to `../data/pkce.json` and `../data/device_code.json`
+- Request a device code from the BMW CarData API
+- Print the verification URL and user code (no browser is opened)
+- Save temporary data to `accounts/<account-id>/pkce.json` and `device_code.json`
 
-### Step 2: Complete Browser Authorization
+### Step 2: Authorize in the browser
 
-1. Log in with your BMW ID credentials
-2. Approve the authorization request
-3. The browser will show a confirmation
+1. Open the verification URL and log in with your BMW ID
+2. Enter the user code if asked, and approve the request
 
-### Step 3: Retrieve Tokens
+### Step 3: Retrieve tokens
 
-Run the polling script:
 ```bash
-./oauth-poll.pl
+./oauth-poll.pl --account <account-id>
 ```
 
 This will:
 - Poll the BMW CarData API for tokens
-- Wait for user authorization (if not completed yet)
-- Save tokens to `../data/tokens.json`
-- Clean up temporary files
+- Save them to `accounts/<account-id>/tokens.json`
+- Remove the temporary files
 
 ## Token Information
 
-The `tokens.json` file contains:
+`tokens.json` contains:
 
 - **access_token**: For REST API calls (valid 1 hour)
-- **id_token**: For MQTT streaming (valid 1 hour)
+- **id_token**: MQTT password for streaming (valid 1 hour)
 - **refresh_token**: For refreshing tokens (valid 2 weeks)
 - **gcid**: Your unique user identifier
-- **expires_at**: Unix timestamp when tokens expire
-- **refresh_expires_at**: Unix timestamp when refresh token expires
-
-## Troubleshooting
-
-### Error: "PKCE data not found"
-Run `oauth-init.pl` first before running `oauth-poll.pl`.
-
-### Error: "Device code has expired"
-The device code is only valid for a limited time (usually 5-15 minutes). Run `oauth-init.pl` again.
-
-### Error: "Authorization was denied"
-You rejected the authorization in the browser. Run `oauth-init.pl` again if you want to authorize.
-
-### Browser doesn't open automatically
-Copy the verification URL from the console output and open it manually in your browser.
-
-## Security Notes
-
-- Never commit `tokens.json` to version control
-- The `data/` directory should be writable by the loxberry user
-- Tokens are sensitive - protect the `data/` directory with appropriate permissions
-- The CLIENT_ID should be treated as confidential
+- **expires_at**: Unix timestamp when the tokens expire
+- **refresh_expires_at**: Unix timestamp when the refresh token expires
 
 ## Token Management
 
-### Automatic Token Refresh (Cron Job)
+### Automatic refresh
 
-The plugin automatically refreshes tokens every 30 minutes via cron job.
+`cron/cron.10min` runs `token-manager.pl --account <id> check` for every
+account every 10 minutes. Tokens are refreshed when they expire within
+15 minutes. Output goes to
+`/opt/loxberry/log/plugins/bmw-cardata/token-refresh.log`.
 
-The cron job runs:
-```
-*/30 * * * * loxberry /opt/loxberry/bin/plugins/loxberry-bmw-cardata/token-manager.pl check
-```
+### Manual commands
 
-Logs are written to: `/opt/loxberry/log/plugins/loxberry-bmw-cardata/token-refresh.log`
-
-### Manual Token Management
-
-#### Check Token Status
 ```bash
-./token-manager.pl status
+./token-manager.pl --account <account-id> status           # Token validity, expiry, GCID, scopes
+./token-manager.pl --account <account-id> check            # Refresh if expiring within 15 minutes
+./token-manager.pl --account <account-id> refresh --force  # Refresh now, regardless of expiry
 ```
 
-Shows:
-- Current token validity
-- Time until expiry
-- Refresh token status
-- User GCID and scopes
+### Token lifecycle
 
-#### Check and Refresh if Needed
-```bash
-./token-manager.pl check
-```
-
-Automatically refreshes tokens if they expire within 5 minutes.
-
-#### Force Refresh
-```bash
-./token-manager.pl refresh --force
-```
-
-Forces immediate token refresh regardless of expiry time.
-
-#### Verbose Output
-```bash
-./token-manager.pl refresh --verbose
-```
-
-Shows detailed API responses and timing information.
-
-### Token Lifecycle
-
-1. **Initial tokens** (via oauth-init.pl + oauth-poll.pl):
-   - Valid for 1 hour
-   - Refresh token valid for 2 weeks
-
-2. **Automatic refresh** (via cron every 30 min):
-   - Checks if tokens expire within 5 minutes
-   - Refreshes access_token and id_token
-   - Gets new refresh_token (resets 2-week timer)
-
+1. **Initial tokens** (oauth-init.pl + oauth-poll.pl): valid 1 hour, refresh token 2 weeks
+2. **Automatic refresh** (cron every 10 min): new access/id tokens and a new
+   refresh token, which restarts the 2-week period
 3. **Re-authentication required** when:
-   - Refresh token expires (after 2 weeks without refresh)
-   - Client ID is unsubscribed from services
-   - Manual token revocation
+   - The refresh token expired (2 weeks without a successful refresh)
+   - The Client ID was unsubscribed from the services
+   - The tokens were revoked
 
 ## MQTT Bridge Daemon
 
-The bridge daemon connects to BMW CarData MQTT and forwards messages to LoxBerry MQTT Gateway.
+The bridge connects to BMW CarData streaming (MQTTS) and forwards the
+messages to the LoxBerry MQTT broker. One bridge process runs per account.
 
-### Configuration
-
-1. Create `../data/config.json` (or use web interface):
-   ```json
-   {
-     "stream_host": "your-mqtt-host.bmwgroup.com",
-     "stream_port": 8883,
-     "vins": ["WBADEXXXXXXX12345"],
-     "mqtt_topic_prefix": "bmw"
-   }
-   ```
-
-2. Get stream_host and stream_port from BMW CarData Customer Portal:
-   - Subscribe to "CarData Streaming"
-   - Click "Configure data stream"
-   - Select vehicle attributes
-   - Copy connection credentials
-
-### Running the Bridge
-
-#### Using Control Script (Recommended)
+### Running the bridge
 
 ```bash
-# Start daemon
-./bridge-control.sh start
-
-# Stop daemon
-./bridge-control.sh stop
-
-# Restart daemon
-./bridge-control.sh restart
-
-# Reload configuration (without restart)
-./bridge-control.sh reload
-
-# Check status
-./bridge-control.sh status
-
-# Follow logs
-./bridge-control.sh logs
+./bridge-control.sh --account <account-id> start
+./bridge-control.sh --account <account-id> stop
+./bridge-control.sh --account <account-id> restart
+./bridge-control.sh --account <account-id> reload   # SIGHUP: reload config.json
+./bridge-control.sh --account <account-id> status
+./bridge-control.sh --account <account-id> logs     # Follow the newest bridge log + stderr file
+./bridge-control.sh start-all                        # Start bridges of all accounts
+./bridge-control.sh stop-all                         # Stop bridges of all accounts
 ```
 
-#### Manual Execution
+Run in the foreground for debugging (also prints the log to the terminal):
 
 ```bash
-# Run in foreground (verbose)
-./bmw-cardata-bridge.pl --verbose
-
-# Run as daemon
-./bmw-cardata-bridge.pl --daemon
-
-# Debug mode
-./bmw-cardata-bridge.pl --debug
+./bmw-cardata-bridge.pl --account <account-id>
+./bmw-cardata-bridge.pl --account <account-id> --daemon   # What bridge-control.sh does
 ```
 
-### How it Works
+For more detail, set the plugin log level to Debug in the LoxBerry plugin
+settings.
 
-1. **Connects to BMW MQTT** using id_token (password) and gcid (username)
-2. **Subscribes to topics** for configured VINs (`<gcid>/<vin>`)
-3. **Forwards messages** to LoxBerry MQTT Gateway via UDP
-4. **Transforms topics** to include prefix (default: `bmw/<gcid>/<vin>`)
-5. **Auto-reconnects** when id_token expires (every ~50 minutes)
-6. **Triggers token refresh** when tokens expire within 10 minutes
+### How it works
 
-### Message Flow
+1. **Connects to BMW** with `stream_username` as username and the `id_token`
+   as password (TLS, keepalive 30 s)
+2. **Subscribes** to `<stream_username>/<vin>` for each configured VIN, or to
+   `<stream_username>/#` if no VIN is configured
+3. **Splits bundled messages** that carry several descriptors into one message
+   per descriptor
+4. **Publishes** to the LoxBerry MQTT broker with the retain flag, as
+   `<prefix>/<vin>` (default prefix: `bmw-<account-id>`)
+5. **Watches `tokens.json`** every 2.5 minutes and reconnects when the token
+   manager wrote a new `id_token`. The bridge never refreshes tokens itself.
+6. **Reconnects** after a connection loss with a delay of 10 s, doubling up to
+   24 h. The delay is reset once a connection stayed up for 60 s.
+
+BMW allows only **one** streaming connection per GCID. A second client with the
+same credentials (another LoxBerry, Home Assistant, ...) makes BMW drop the
+other connection.
+
+### Message flow
 
 ```
-BMW CarData MQTT → Bridge → LoxBerry MQTT Gateway → Loxone Miniserver
+BMW CarData MQTT -> Bridge -> LoxBerry MQTT broker -> MQTT Gateway -> Loxone Miniserver
 ```
 
 Example:
-- BMW topic: `gc12345/WBA12345/location`
-- LoxBerry topic: `bmw/gc12345/WBA12345/location`
-- Message: `{"latitude": 48.1351, "longitude": 11.5820}`
+- BMW topic: `<stream_username>/WBA12345`
+- LoxBerry topic: `bmw-<account-id>/WBA12345`
 
 ### Logs
 
-Daemon logs are written to:
-- `/opt/loxberry/log/plugins/loxberry-bmw-cardata/bridge.log`
+In `/opt/loxberry/log/plugins/bmw-cardata/`:
+- `<timestamp>_bridge-<account-id>.log`: the bridge log (LoxBerry log
+  session, also shown on the plugin's Logs page)
+- `bridge-<account-id>.log`: Perl warnings and crashes of the daemon
+  (`bridge-control.sh logs` follows both files)
+
+Each connection cycle ends with a line like
+`Connection was up for 10s, received 0 messages from BMW`. Short connections
+without messages are logged as a warning with the likely causes.
 
 ### Troubleshooting
 
 **Bridge won't start:**
-- Check tokens exist: `ls -la ../data/tokens.json`
-- Check config exists: `ls -la ../data/config.json`
-- Check logs: `tail -f /opt/loxberry/log/plugins/loxberry-bmw-cardata/bridge.log`
+- Check the tokens exist: `ls -la /opt/loxberry/data/plugins/bmw-cardata/accounts/<account-id>/tokens.json`
+- Check the config exists: `ls -la /opt/loxberry/data/plugins/bmw-cardata/accounts/<account-id>/config.json`
+- Check both log files above
 
 **No messages received:**
-- Verify VIN is correct in config
-- Check BMW portal: Stream configuration active?
-- Check LoxBerry MQTT Gateway is running
-- Enable debug mode: `./bmw-cardata-bridge.pl --debug`
+- Verify the VINs in the config
+- BMW portal: is the stream configuration active and does it include the VINs?
+- Check the LoxBerry MQTT Gateway is running
+- Run the bridge in the foreground with log level Debug
 
-**Connection drops:**
-- Normal after ~1 hour (token expiry) - should auto-reconnect
-- Check token-manager cron is running: `crontab -l`
+**Connection drops every few seconds ("Broken pipe"):**
+- Another client is connected with the same credentials: stop it, then restart the bridge
+- A subscribed VIN may not be enabled for streaming: test with one VIN at a time
 
-## Next Steps
+**Connection drops about once an hour:**
+- Normal: the bridge reconnects with the new `id_token`
+- Check the token refresh log if it does not reconnect
 
-After successful token retrieval:
-1. Configure your VIN and stream settings in `../data/config.json` (or web interface)
-2. Start the bridge daemon: `./bridge-control.sh start`
-3. Monitor logs: `./bridge-control.sh logs`
-4. The token refresh will be handled automatically by cron job
+## Security Notes
+
+- Never commit `tokens.json` or `config.json` to version control
+- The `data/` directory must be writable by the `loxberry` user only
+- Tokens are sensitive; the Client ID should be treated as confidential
