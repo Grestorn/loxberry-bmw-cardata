@@ -1,3 +1,29 @@
+#### 1.2.1 (2027-01-01)
+
+##### Chores
+
+*  ignore .playwright-mcp (55dc3810)
+
+##### Documentation Changes
+
+*  fill in missing changelog entries (3da36e56)
+*  update bin and cron READMEs for multi-account layout (98c32001)
+
+##### New Features
+
+*  split bundled BMW descriptor messages (4ff76054)
+
+##### Bug Fixes
+
+*  exclude log and data folders from plugin zip (4583c0ff)
+*  bridge log handling (1d6e0378)
+*  prevent command injection and path traversal via account parameter (2a27efc1)
+* **bridge:**  Wait before the next connection cycle after an error (4ab1cf92)
+
+##### Other Changes (improve)
+
+*  connection cycle diagnostics and reconnect backoff (28e0acae)
+
 #### Unreleased
 
 ##### New Features
