@@ -619,8 +619,45 @@ sub handle_bmw_message {
 
     LOGDEB("Received from BMW: $topic => $message");
 
+    # BMW may bundle several descriptors into one message. Split them into
+    # single-descriptor messages so the MQTT Gateway creates the same
+    # subtopics as for unbundled messages.
+    my @parts = split_bmw_message($message);
+    LOGDEB("Split message on $topic into " . scalar(@parts) . " descriptor messages") if @parts > 1;
+
     # Forward to LoxBerry MQTT Gateway
-    forward_to_loxberry($topic, $message);
+    forward_to_loxberry($topic, $_) for @parts;
+}
+
+# Returns the message unchanged if it carries at most one descriptor (or is
+# not JSON). Otherwise returns one message per descriptor, each keeping the
+# original envelope (vin, entityId, timestamp, ...). A top-level array of
+# messages is flattened the same way. "children" payloads (DTCs) are left
+# untouched, as their descriptors belong together.
+sub split_bmw_message {
+    my ($message) = @_;
+
+    my $decoded = eval { decode_json($message) };
+    return ($message) unless ref $decoded;
+
+    if (ref $decoded eq 'ARRAY') {
+        my @parts = map { ref $_ eq 'HASH' ? split_descriptors($_) : () } @$decoded;
+        return @parts ? @parts : ($message);
+    }
+
+    my $data = ref $decoded eq 'HASH' ? $decoded->{data} : undef;
+    return ($message) unless ref $data eq 'HASH' && keys %$data > 1;
+
+    return split_descriptors($decoded);
+}
+
+sub split_descriptors {
+    my ($envelope) = @_;
+
+    my $data = $envelope->{data};
+    return (encode_json($envelope)) unless ref $data eq 'HASH' && %$data;
+
+    return map { encode_json({ %$envelope, data => { $_ => $data->{$_} } }) } sort keys %$data;
 }
 
 sub forward_to_loxberry {
