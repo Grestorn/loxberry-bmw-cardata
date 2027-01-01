@@ -52,9 +52,22 @@ esac
 # Account-specific paths
 ACCOUNT_DIR="$DATA_DIR/accounts/$ACCOUNT_ID"
 PID_FILE="$ACCOUNT_DIR/bridge.pid"
+# Daemon stderr: Perl warnings and crashes only
 LOG_FILE="$LOG_DIR/bridge-${ACCOUNT_ID}.log"
 
 # Functions
+
+# Prints the newest LoxBerry log session of the bridge
+# (<YYYYMMDD_HHMMSS_mmm>_bridge-<account>.log), or nothing if there is none.
+# The timestamp prefix makes the glob's alphabetical order chronological.
+get_session_log() {
+    local logs=( "$LOG_DIR"/*_bridge-"$ACCOUNT_ID".log )
+    local newest="${logs[${#logs[@]}-1]}"
+    if [ -f "$newest" ]; then
+        echo "$newest"
+    fi
+}
+
 get_pid() {
     if [ -f "$PID_FILE" ]; then
         cat "$PID_FILE"
@@ -90,7 +103,7 @@ start() {
         echo "Bridge [$ACCOUNT_ID] started successfully (PID $(get_pid))"
         return 0
     else
-        echo "Failed to start bridge [$ACCOUNT_ID]. Check log: $LOG_FILE"
+        echo "Failed to start bridge [$ACCOUNT_ID]. Check logs: $(get_session_log) $LOG_FILE"
         return 1
     fi
 }
@@ -150,10 +163,11 @@ status() {
         echo "BMW CarData Bridge [$ACCOUNT_ID] is running (PID $pid)"
 
         # Show last log lines
-        if [ -f "$LOG_FILE" ]; then
+        local session_log=$(get_session_log)
+        if [ -n "$session_log" ]; then
             echo ""
-            echo "Last 10 log entries:"
-            tail -10 "$LOG_FILE"
+            echo "Last 10 log entries ($session_log):"
+            tail -10 "$session_log"
         fi
         return 0
     else
@@ -162,13 +176,21 @@ status() {
     fi
 }
 
+# Follows the newest bridge log session together with the stderr file, so
+# warnings and crashes show up as well. A session started later (bridge
+# restart, log file removed by LoxBerry log maintenance) needs a new call.
 logs() {
-    if [ -f "$LOG_FILE" ]; then
-        tail -f "$LOG_FILE"
-    else
-        echo "Log file not found: $LOG_FILE"
+    local files=()
+    local session_log=$(get_session_log)
+    [ -n "$session_log" ] && files+=( "$session_log" )
+    [ -f "$LOG_FILE" ] && files+=( "$LOG_FILE" )
+
+    if [ ${#files[@]} -eq 0 ]; then
+        echo "No log file found for bridge [$ACCOUNT_ID] in $LOG_DIR"
         return 1
     fi
+
+    tail -n 20 -f "${files[@]}"
 }
 
 start_all() {

@@ -15,6 +15,7 @@ use Time::HiRes qw(sleep time);
 use File::Basename;
 use POSIX qw(strftime);
 use Getopt::Long;
+use IO::Handle;
 use LoxBerry::System;
 use LoxBerry::IO;
 use LoxBerry::Log;
@@ -66,11 +67,7 @@ my $messages_total = 0;           # Total messages since bridge started
 my $messages_since_last_report = 0;  # Messages since last report
 
 # Initialize logging
-my $log = LoxBerry::Log->new(
-    name => "bridge-$account_id",
-    stderr => 1,  # Redirect STDERR to log
-    addtime => 1  # Add timestamps to log entries
-);
+my $log = create_log();
 
 # Signal handlers for graceful shutdown
 $SIG{TERM} = sub {
@@ -91,6 +88,7 @@ $SIG{HUP} = sub {
 # Main
 LOGSTART("BMW CarData Bridge");
 LOGINF("=== BMW CarData MQTT Bridge Starting ===");
+enable_log_autoflush();
 LOGDEB("Daemon mode: " . ($daemon ? "yes" : "no"));
 
 # Daemonize if requested
@@ -114,6 +112,7 @@ unless (setup_loxberry_connection()) {
 
 # Main reconnection loop
 while ($running) {
+    reopen_log_if_deleted();
     LOGINF("=== Starting connection cycle ===");
 
     # Check if tokens need refresh
@@ -164,6 +163,8 @@ while ($running) {
         after => 60,
         interval => 60,
         cb => sub {
+            reopen_log_if_deleted();
+
             # Only report if at least one message was forwarded
             if ($messages_since_last_report > 0) {
                 LOGINF("Forwarded $messages_since_last_report messages in last minute (total: $messages_total)");
@@ -575,6 +576,41 @@ sub connect_to_bmw_mqtt {
 }
 
 #
+# Logging
+#
+
+sub create_log {
+    return LoxBerry::Log->new(
+        name => "bridge-$account_id",
+        stderr => $daemon ? 0 : 1,  # Foreground: also print to terminal
+        addtime => 1  # Add timestamps to log entries
+    );
+}
+
+# LoxBerry::Log never flushes its file handle, so lines of a quiet daemon
+# stay in Perl's buffer for a long time. There is no public accessor for the
+# handle; it exists after the first write following LOGSTART (which closes it).
+sub enable_log_autoflush {
+    my $fh = $log->{'_FH'};
+    $fh->autoflush(1) if $fh;
+}
+
+# LoxBerry's hourly log maintenance deletes log files over 1 MB, but the open
+# handle keeps writing into the deleted file. Start a new log session then.
+sub reopen_log_if_deleted {
+    my $old_filename = $log->filename;
+    return if !$old_filename || -e $old_filename;
+
+    my $new_log = create_log();
+    $new_log->default;  # Make it the target of LOGINF etc.
+    $log = $new_log;    # Drops the old object (its DESTROY closes the handle)
+
+    LOGSTART("BMW CarData Bridge");
+    LOGINF("Previous log file was removed by LoxBerry log maintenance: $old_filename");
+    enable_log_autoflush();
+}
+
+#
 # Message Handling
 #
 
@@ -660,7 +696,8 @@ sub daemonize {
 
     chdir '/' or die "Can't chdir to /: $!";
     open STDIN, '<', '/dev/null' or die "Can't read /dev/null: $!";
-    open STDOUT, '>>', "$log_dir/bridge.log" or die "Can't write to log: $!";
+    # Per-account file for Perl warnings and crashes (read by bridge-control.sh)
+    open STDOUT, '>>', "$log_dir/bridge-$account_id.log" or die "Can't write to log: $!";
     open STDERR, '>>&STDOUT' or die "Can't dup stdout: $!";
 
     # Enable auto-flush for daemon log output
@@ -668,7 +705,9 @@ sub daemonize {
     STDERR->autoflush(1);
 
     defined(my $pid = fork) or die "Can't fork: $!";
-    exit if $pid;
+    # _exit skips destructors: a normal exit would run LoxBerry::Log's
+    # DESTROY in the parent and close the log session the child continues
+    POSIX::_exit(0) if $pid;
 
     setsid() or die "Can't start a new session: $!";
 
